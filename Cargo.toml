@@ -63,5 +63,7 @@ long_description = """
 A system-wide mute for macOS microphones with a global shortcut and visual confirmation of mute status. Inspired by VCM for Windows.
 """
 # osx_frameworks = ["Cocoa", "CoreAudio", "AppKit", "Foundation"]
-osx_url_schemes = ["com.brettinternet.mic-mute"]
-osx_minimum_system_version = "10"
+
+[package.metadata.bundle.osx]
+url_schemes = ["com.brettinternet.mic-mute"]
+minimum_system_version = "10"
