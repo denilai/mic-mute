@@ -732,6 +732,18 @@ impl<B: AudioBackend> MicController<B> {
         self.desired_muted
     }
 
+    /// Mute is wanted but some input device is not muted (a new device, or
+    /// another app unmuted it). Re-muting only then keeps our own writes from
+    /// re-triggering the change listeners in a loop.
+    pub fn needs_enforcement(&self) -> bool {
+        self.desired_muted && !self.is_muted_all().unwrap_or(false)
+    }
+
+    /// Input device IDs, for subscribing to their changes.
+    pub fn input_device_ids(&self) -> Vec<AudioDeviceID> {
+        self.get_input_device_ids().unwrap_or_default()
+    }
+
     /// Returns the name of the default system input device, if available.
     pub fn active_device_name(&self) -> Option<String> {
         self.backend
@@ -926,6 +938,44 @@ mod tests {
         );
         assert_eq!(addresses[1].mScope, kAudioDevicePropertyScopeInput);
         assert_eq!(addresses[1].mElement, kAudioObjectPropertyElementMain);
+    }
+
+    #[test]
+    fn needs_enforcement_only_when_muted_and_a_device_is_unmuted() {
+        let backend = FakeBackend::with_devices(vec![
+            (1, Device::native("Built-in", false)),
+            (2, Device::native("USB", false)),
+        ]);
+        let mut controller = MicController::with_backend(backend).unwrap();
+        assert!(
+            !controller.needs_enforcement(),
+            "not muted: nothing to enforce"
+        );
+
+        controller.mute_all(true).unwrap();
+        assert!(
+            !controller.needs_enforcement(),
+            "all muted: our own write must not re-trigger"
+        );
+
+        controller.backend.device_mut(2).unwrap().mute = Some(false);
+        assert!(
+            controller.needs_enforcement(),
+            "another app unmuted a device"
+        );
+
+        controller.mute_all(false).unwrap();
+        assert!(!controller.needs_enforcement());
+    }
+
+    #[test]
+    fn input_device_ids_skip_output_only_devices() {
+        let mut speakers = Device::native("Speakers", false);
+        speakers.input = false;
+        let backend =
+            FakeBackend::with_devices(vec![(1, Device::native("Built-in", false)), (2, speakers)]);
+        let controller = MicController::with_backend(backend).unwrap();
+        assert_eq!(controller.input_device_ids(), vec![1]);
     }
 
     #[test]
