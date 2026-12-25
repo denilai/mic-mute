@@ -1,10 +1,8 @@
 use crate::about::show_about;
-use crate::camera::CameraController;
 use crate::launch_at_login;
 use crate::mic::MicController;
 use crate::settings::Settings;
 use crate::ui::UI;
-use async_std::task;
 use global_hotkey::GlobalHotKeyEvent;
 use log::trace;
 use muda::{MenuEvent, MenuId};
@@ -23,7 +21,6 @@ const POLL_INTERVAL_MILLIS: u64 = 200;
 #[derive(Debug)]
 pub enum Message {
     HidePopup,
-    CameraStateChanged(bool),
 }
 
 pub type EventLoopMessage = EventLoop<Message>;
@@ -61,9 +58,9 @@ fn update_mic(
             .unwrap();
     }
     if toggle && !controller.muted {
-        task::spawn(async move {
-            task::sleep(Duration::from_secs(1)).await;
-            proxy.send_event(Message::HidePopup).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            proxy.send_event(Message::HidePopup).ok();
         });
     }
 }
@@ -79,7 +76,6 @@ pub fn start(
     event_ids: EventIds,
     ui: Arc<RwLock<UI>>,
     controller: Arc<RwLock<MicController>>,
-    camera: Arc<RwLock<CameraController>>,
     settings: Arc<RwLock<Settings>>,
 ) {
     let EventIds {
@@ -102,20 +98,6 @@ pub fn start(
     let mut last_settings_check = Instant::now();
     let mut last_settings_mtime = Settings::mtime();
 
-    // Camera detection runs expensive Cocoa/CMIO calls; offload to a background
-    // thread so it never blocks the main event loop. Results are delivered back
-    // via a user event.
-    let proxy_camera = event_loop.create_proxy();
-    let camera_bg = camera.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(2));
-        let active =
-            objc::rc::autoreleasepool(|| camera_bg.read().is_running_anywhere().unwrap_or(false));
-        proxy_camera
-            .send_event(Message::CameraStateChanged(active))
-            .ok();
-    });
-
     trace!("Starting event loop");
     let proxy = event_loop.create_proxy();
     // Set activation policy based on persisted show_in_dock before the loop starts.
@@ -128,23 +110,13 @@ pub fn start(
     event_loop.run(move |event, _, control_flow| {
         let mut exit_requested = false;
 
-        match event {
-            Event::UserEvent(Message::HidePopup) => {
-                let mic_controller = controller.read();
-                if !mic_controller.muted {
-                    let mut ui = ui.write();
-                    ui.hide_popup().unwrap();
-                }
+        if let Event::UserEvent(Message::HidePopup) = event {
+            let mic_controller = controller.read();
+            if !mic_controller.muted {
+                let mut ui = ui.write();
+                ui.hide_popup().unwrap();
             }
-            Event::UserEvent(Message::CameraStateChanged(active)) => {
-                let muted = !active;
-                if muted != camera.read().muted {
-                    camera.write().muted = muted;
-                    ui.write().update_camera(muted).unwrap();
-                }
-            }
-            _ => {}
-        };
+        }
 
         if let Ok(event) = MenuEvent::receiver().try_recv() {
             trace!("Tray menu event: {:?}", event);

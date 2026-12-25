@@ -31,6 +31,12 @@ fn should_show_popup(enabled: bool, muted: bool) -> bool {
     enabled && muted
 }
 
+/// The cursor's monitor matters only for placing a popup that is on screen;
+/// skipping the lookup otherwise keeps the 200 ms poll cheap.
+fn should_track_cursor(enabled: bool, visible: bool) -> bool {
+    enabled && visible
+}
+
 fn monitor_contains_physical_position(
     position: PhysicalPosition<f64>,
     monitor_position: PhysicalPosition<f64>,
@@ -70,7 +76,6 @@ pub struct Popup {
 
 impl Popup {
     pub fn new(event_loop: &EventLoopMessage, mic_muted: bool, enabled: bool) -> Result<Self> {
-        let camera_muted = false;
         let initial_monitor = Popup::get_initial_monitor(event_loop);
         let size = Popup::get_size();
         let scale = initial_monitor
@@ -101,7 +106,7 @@ impl Popup {
         window.set_ignore_cursor_events(true)?;
 
         trace!("Window scale factor {}", scale);
-        let content = PopupContent::new(mic_muted, camera_muted, size, window.theme())?;
+        let content = PopupContent::new(mic_muted, size, window.theme())?;
         unsafe {
             let ns_view = window.ns_view() as id;
             ns_view.addSubview_(content.view);
@@ -127,20 +132,17 @@ impl Popup {
         self.window.theme()
     }
 
-    pub fn update_with_camera(
+    pub fn update(
         &mut self,
         mic_muted: bool,
-        camera_muted: bool,
         active_device_name: Option<&str>,
     ) -> Result<&mut Self> {
         self.window.set_title(get_mute_title_text(mic_muted));
-        self.update_placement()?;
-        self.content.update(
-            mic_muted,
-            camera_muted,
-            self.get_theme(),
-            active_device_name,
-        )?;
+        if should_show_popup(self.enabled, mic_muted) {
+            self.update_placement()?;
+        }
+        self.content
+            .update(mic_muted, self.get_theme(), active_device_name)?;
         if should_show_popup(self.enabled, mic_muted) {
             self.show_front();
         }
@@ -181,6 +183,9 @@ impl Popup {
     }
 
     pub fn detect_cursor_monitor(&mut self) -> Result<&mut Self> {
+        if !should_track_cursor(self.enabled, self.window.is_visible()) {
+            return Ok(self);
+        }
         self.update_placement()
     }
 
@@ -287,5 +292,13 @@ mod tests {
         assert!(should_show_popup(true, true));
         assert!(!should_show_popup(false, true));
         assert!(!should_show_popup(true, false));
+    }
+
+    #[test]
+    fn test_should_track_cursor_only_for_visible_enabled_popup() {
+        assert!(should_track_cursor(true, true));
+        assert!(!should_track_cursor(true, false));
+        assert!(!should_track_cursor(false, true));
+        assert!(!should_track_cursor(false, false));
     }
 }
