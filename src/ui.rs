@@ -16,7 +16,6 @@ pub struct UI {
     popup: Popup,
     shortcuts: Shortcuts,
     mic_muted: bool,
-    camera_muted: bool,
 }
 
 unsafe impl Send for UI {}
@@ -25,7 +24,6 @@ unsafe impl Sync for UI {}
 impl UI {
     pub fn new(
         mic_muted: bool,
-        camera_muted: bool,
         app_vars: AppVars,
         settings: &Settings,
     ) -> Result<(Self, EventLoopMessage, EventIds)> {
@@ -60,7 +58,6 @@ impl UI {
             popup,
             shortcuts,
             mic_muted,
-            camera_muted,
         };
         Ok((ui, event_loop, event_ids))
     }
@@ -76,17 +73,8 @@ impl UI {
             .update(muted, self.popup.get_theme())
             .context("Failed to update UI tray")?;
         self.popup
-            .update_with_camera(muted, self.camera_muted, active_device_name)
+            .update(muted, active_device_name)
             .context("Failed to update UI popup")?;
-        Ok(self)
-    }
-
-    pub fn update_camera(&mut self, muted: bool) -> Result<&mut Self> {
-        trace!("Updating UI camera state {}", muted);
-        self.camera_muted = muted;
-        self.popup
-            .update_with_camera(self.mic_muted, muted, None)
-            .context("Failed to update UI popup for camera")?;
         Ok(self)
     }
 
