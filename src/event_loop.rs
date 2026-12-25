@@ -1,4 +1,5 @@
 use crate::about::show_about;
+use crate::audio_listener::AudioListener;
 use crate::launch_at_login;
 use crate::mic::MicController;
 use crate::settings::Settings;
@@ -16,11 +17,14 @@ use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
 
+/// Cursor tracking for the popup placement, only while the popup is on screen.
 const POLL_INTERVAL_MILLIS: u64 = 200;
 
 #[derive(Debug)]
 pub enum Message {
     HidePopup,
+    /// A CoreAudio listener fired: device list, default input, mute or volume.
+    AudioChanged,
 }
 
 pub type EventLoopMessage = EventLoop<Message>;
@@ -49,6 +53,9 @@ fn update_mic(
     let mut controller = controller.write();
     if toggle || controller.should_enforce_mute() {
         let state = if toggle { None } else { Some(true) };
+        if !toggle && !controller.needs_enforcement() {
+            return;
+        }
         if let Err(err) = controller.toggle(state) {
             log::error!("Failed to update microphone mute state: {}", err);
         }
@@ -98,6 +105,12 @@ pub fn start(
     let mut last_settings_check = Instant::now();
     let mut last_settings_mtime = Settings::mtime();
 
+    let proxy_audio = parking_lot::Mutex::new(event_loop.create_proxy());
+    let mut audio_listener = AudioListener::start(move || {
+        proxy_audio.lock().send_event(Message::AudioChanged).ok();
+    });
+    audio_listener.sync_devices(&controller.read().input_device_ids());
+
     trace!("Starting event loop");
     let proxy = event_loop.create_proxy();
     // Set activation policy based on persisted show_in_dock before the loop starts.
@@ -110,12 +123,19 @@ pub fn start(
     event_loop.run(move |event, _, control_flow| {
         let mut exit_requested = false;
 
-        if let Event::UserEvent(Message::HidePopup) = event {
-            let mic_controller = controller.read();
-            if !mic_controller.muted {
-                let mut ui = ui.write();
-                ui.hide_popup().unwrap();
+        match event {
+            Event::UserEvent(Message::HidePopup) => {
+                let mic_controller = controller.read();
+                if !mic_controller.muted {
+                    let mut ui = ui.write();
+                    ui.hide_popup().unwrap();
+                }
             }
+            Event::UserEvent(Message::AudioChanged) => {
+                audio_listener.sync_devices(&controller.read().input_device_ids());
+                update_mic(ui.clone(), controller.clone(), proxy.clone(), false);
+            }
+            _ => {}
         }
 
         if let Ok(event) = MenuEvent::receiver().try_recv() {
@@ -211,10 +231,11 @@ pub fn start(
             }
         }
 
-        // Poll mic state and cursor-monitor position on a 200 ms interval.
-        if last_poll.elapsed() >= poll_interval {
+        // Mic state comes from the CoreAudio listeners. The only timer left is
+        // the popup placement, and only while the popup can be on screen.
+        let track_cursor = settings.read().show_popup && controller.read().muted;
+        if track_cursor && last_poll.elapsed() >= poll_interval {
             last_poll = Instant::now();
-            update_mic(ui.clone(), controller.clone(), proxy.clone(), false);
             let mut ui_w = ui.write();
             ui_w.detect().unwrap();
         }
@@ -224,9 +245,13 @@ pub fn start(
             *control_flow = ControlFlow::Exit;
         } else {
             // Sleep until the next scheduled check rather than spinning.
-            let next_poll = last_poll + poll_interval;
             let next_settings = last_settings_check + settings_poll_interval;
-            *control_flow = ControlFlow::WaitUntil(next_poll.min(next_settings));
+            let next = if track_cursor {
+                (last_poll + poll_interval).min(next_settings)
+            } else {
+                next_settings
+            };
+            *control_flow = ControlFlow::WaitUntil(next);
         }
     });
 }
