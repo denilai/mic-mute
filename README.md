@@ -22,7 +22,7 @@ Mute with <kbd>Cmd</kbd> <kbd>Shift</kbd> <kbd>A</kbd> or from the system tray d
   - [x] Show microphone mute status in small popup window
   - [x] Popup window shouldn't appear in screenshots or recordings and ignores mouse events
   - [x] Popup follows screens and monitors with cursor
-- [x] Report whether camera is in use (disabling cameras appears to be impossible or too difficult for the scope of this project)
+- [ ] ~~Report whether camera is in use~~ (removed in this fork: it could not control the camera and its polling cost CPU)
 - [x] Add configurable settings (hotkey, startup, popup visibility)
 - [x] Open app on system startup
 
